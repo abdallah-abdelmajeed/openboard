@@ -48,3 +48,26 @@ jobs:
       - name: Tests
         run: cargo test --locked
         working-directory: linux
+
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: GTK 4 and packaging tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev dpkg-dev desktop-file-utils xvfb
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux
+      - name: Build
+        working-directory: linux
+        run: cargo build --release --locked
+      - name: Package
+        run: linux/packaging/package.sh 0.0.0 linux/target/release/openboard dist
+      - name: Check packages
+        run: linux/packaging/check.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenBoard-linux-packages
+          path: |
+            dist/*.deb
+            dist/*.AppImage
