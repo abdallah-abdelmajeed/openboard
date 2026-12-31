@@ -145,6 +145,46 @@ jobs:
           New-Item -ItemType Directory -Force artifacts | Out-Null
           Compress-Archive -Path dist/OpenBoard-windows-x64/* -DestinationPath artifacts/OpenBoard-windows-x64.zip
           Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath artifacts/OpenBoard-windows-arm64.zip
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Build the installers
+        shell: pwsh
+        run: |
+          ./windows/installer/build.ps1 -Version ${{ steps.version.outputs.value }} -Arch x64 -Source dist/OpenBoard-windows-x64 -Output artifacts
+          ./windows/installer/build.ps1 -Version ${{ steps.version.outputs.value }} -Arch arm64 -Source dist/OpenBoard-windows-arm64 -Output artifacts
+      - name: Check the installer
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'OpenBoard-install'
+          $log = Join-Path $env:RUNNER_TEMP 'setup.log'
+          $setup = (Get-Item artifacts/*-windows-x64-setup.exe).FullName
+          $bin = Join-Path $dir 'bin'
+          try {
+            $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /TASKS=addtopath `"/DIR=$dir`" `"/LOG=$log`"" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Installer exited with code $($p.ExitCode)." }
+            foreach ($file in 'OpenBoard.exe', 'bin\openboard.exe', 'resources.pri') {
+              if (-not (Test-Path (Join-Path $dir $file))) { throw "Missing installed file: $file" }
+            }
+            $guide = & (Join-Path $bin 'openboard.exe') help 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'Working with OpenBoard tasks') { throw "Unexpected help output: $guide" }
+            $raw = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            $entries = $raw -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') }
+            if ($entries -notcontains $bin.TrimEnd('\')) { throw "PATH does not contain $bin (raw: $raw)" }
+            $uninst = Join-Path $dir 'unins000.exe'
+            Start-Process -FilePath $uninst -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES' | Out-Null
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Test-Path (Join-Path $dir 'OpenBoard.exe')) -and (Get-Date) -lt $deadline) {
+              Start-Sleep -Milliseconds 500
+            }
+            if (Test-Path (Join-Path $dir 'OpenBoard.exe')) { throw "Uninstaller did not remove OpenBoard.exe within 60 seconds." }
+            $rawAfter = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            $entriesAfter = $rawAfter -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') }
+            if ($entriesAfter -contains $bin.TrimEnd('\')) { throw "PATH still contains $bin after uninstall (raw: $rawAfter)" }
+          } catch {
+            if (Test-Path $log) { Write-Host '--- setup.log ---'; Get-Content $log }
+            throw
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: OpenBoard-windows-x64
@@ -153,3 +193,11 @@ jobs:
         with:
           name: OpenBoard-windows-arm64
           path: artifacts/OpenBoard-windows-arm64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenBoard-windows-x64-setup
+          path: artifacts/*-windows-x64-setup.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenBoard-windows-arm64-setup
+          path: artifacts/*-windows-arm64-setup.exe
