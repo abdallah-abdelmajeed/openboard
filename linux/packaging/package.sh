@@ -31,6 +31,11 @@ id=io.github.igorsyrbu.OpenBoard
 icon="$root/site/shared/icons/columns-dark.png"
 desktop="$here/$id.desktop"
 
+APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -91,11 +96,19 @@ if command -v appimagetool >/dev/null 2>&1; then
   tool="$(command -v appimagetool)"
 else
   tool="$work/appimagetool"
-  curl -fsSL -o "$tool" \
-    "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+  curl -fsSL -o "$tool" "$APPIMAGETOOL_URL"
+  printf '%s  %s\n' "$APPIMAGETOOL_SHA256" "$tool" | sha256sum -c -
   chmod +x "$tool"
 fi
 
+if [ -n "${APPIMAGE_RUNTIME_FILE:-}" ] && [ -r "$APPIMAGE_RUNTIME_FILE" ]; then
+  runtime="$APPIMAGE_RUNTIME_FILE"
+else
+  runtime="$work/runtime-x86_64"
+  curl -fsSL -o "$runtime" "$RUNTIME_URL"
+  printf '%s  %s\n' "$RUNTIME_SHA256" "$runtime" | sha256sum -c -
+fi
+
 appimage_out="$out/OpenBoard-$version-linux-x86_64.AppImage"
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$appimage_out"
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream --runtime-file "$runtime" "$appdir" "$appimage_out"
 echo "built $appimage_out"

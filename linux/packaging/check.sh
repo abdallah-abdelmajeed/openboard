@@ -37,8 +37,13 @@ desktop-file-validate "$desktop_file"
 [ -f "$icon_file" ] || { echo "Missing icon: $icon_file" >&2; exit 1; }
 
 # Smoke-test launching the GUI under Xvfb (timeout exit code 124 means it stayed up).
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 status=0
-xvfb-run -a timeout 5 openboard || status=$?
+OPENBOARD_STORE="$tmp/OpenBoard.sqlite" \
+  XDG_DATA_HOME="$tmp/data" \
+  XDG_CONFIG_HOME="$tmp/config" \
+  xvfb-run -a timeout 5 openboard || status=$?
 if [ "$status" -ne 124 ]; then
   echo "Expected openboard GUI to stay running until timeout (124), got $status" >&2
   exit 1
