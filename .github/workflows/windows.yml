@@ -147,7 +147,15 @@ jobs:
           Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath artifacts/OpenBoard-windows-arm64.zip
       - name: Install Inno Setup
         shell: pwsh
-        run: choco install innosetup --no-progress -y
+        run: |
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+          $expected = 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C'
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest -Uri $url -OutFile $setup
+          $actual = (Get-FileHash -Path $setup -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Inno Setup SHA256 mismatch: expected $expected, got $actual" }
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup installer failed with exit code $($p.ExitCode)" }
       - name: Build the installers
         shell: pwsh
         run: |
@@ -160,6 +168,10 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'setup.log'
           $setup = (Get-Item artifacts/*-windows-x64-setup.exe).FullName
           $bin = Join-Path $dir 'bin'
+          $envKey = Get-Item HKCU:\Environment
+          $rawBefore = $envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          $kindBefore = $envKey.GetValueKind('Path')
+          $percentEntries = @($rawBefore -split ';' | Where-Object { $_ -like '*%*' })
           try {
             $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /TASKS=addtopath `"/DIR=$dir`" `"/LOG=$log`"" -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Installer exited with code $($p.ExitCode)." }
@@ -168,9 +180,15 @@ jobs:
             }
             $guide = & (Join-Path $bin 'openboard.exe') help 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'Working with OpenBoard tasks') { throw "Unexpected help output: $guide" }
-            $raw = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            $envKey = Get-Item HKCU:\Environment
+            $raw = $envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            $kind = $envKey.GetValueKind('Path')
+            if ($kind -ne 'ExpandString') { throw "Expected PATH kind ExpandString after install, got $kind (before: $kindBefore)" }
             $entries = $raw -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') }
             if ($entries -notcontains $bin.TrimEnd('\')) { throw "PATH does not contain $bin (raw: $raw)" }
+            foreach ($pe in $percentEntries) {
+              if (($raw -split ';') -notcontains $pe) { throw "PATH entry was expanded or lost on install: $pe (raw: $raw)" }
+            }
             $uninst = Join-Path $dir 'unins000.exe'
             Start-Process -FilePath $uninst -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES' | Out-Null
             $deadline = (Get-Date).AddSeconds(60)
@@ -178,9 +196,15 @@ jobs:
               Start-Sleep -Milliseconds 500
             }
             if (Test-Path (Join-Path $dir 'OpenBoard.exe')) { throw "Uninstaller did not remove OpenBoard.exe within 60 seconds." }
-            $rawAfter = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            $envKey = Get-Item HKCU:\Environment
+            $rawAfter = $envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            $kindAfter = $envKey.GetValueKind('Path')
+            if ($kindAfter -ne 'ExpandString') { throw "Expected PATH kind ExpandString after uninstall, got $kindAfter (before: $kindBefore)" }
             $entriesAfter = $rawAfter -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') }
             if ($entriesAfter -contains $bin.TrimEnd('\')) { throw "PATH still contains $bin after uninstall (raw: $rawAfter)" }
+            foreach ($pe in $percentEntries) {
+              if (($rawAfter -split ';') -notcontains $pe) { throw "PATH entry was expanded or lost on uninstall: $pe (raw: $rawAfter)" }
+            }
           } catch {
             if (Test-Path $log) { Write-Host '--- setup.log ---'; Get-Content $log }
             throw
